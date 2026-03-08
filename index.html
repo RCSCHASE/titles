@@ -1,0 +1,327 @@
+import { useState, useEffect, useRef } from "react";
+
+const STATUS = {
+  RECEIVED:      { label: "RECEIVED",      color: "#39FF14", bg: "rgba(57,255,20,.1)",    border: "rgba(57,255,20,.35)",  icon: "📄" },
+  PENDING:       { label: "PENDING",       color: "#FFD60A", bg: "rgba(255,214,10,.1)",   border: "rgba(255,214,10,.35)", icon: "⏳" },
+  EXCEPTION:     { label: "EXCEPTION",     color: "#FF6B35", bg: "rgba(255,107,53,.1)",   border: "rgba(255,107,53,.4)",  icon: "⚠️" },
+  SENT_TO_STATE: { label: "SENT TO STATE", color: "#64b5f6", bg: "rgba(100,181,246,.08)", border: "rgba(100,181,246,.35)",icon: "📮" },
+  CONFIRMED:     { label: "CONFIRMED",     color: "#a78bfa", bg: "rgba(167,139,250,.08)", border: "rgba(167,139,250,.3)", icon: "✅" },
+};
+
+const SEED = [
+  { id:"s1", stk:"STK041188", vin:"1FTFW1ET5DFC10312", year:"2013", make:"Ford",       model:"F-150",          seller:"Marcus Webb",    phone:"(903) 412-8801", buyDate:"2026-02-14", status:"CONFIRMED",     notes:"",                                                       createdAt:"2026-02-14", updatedAt:"2026-02-14" },
+  { id:"s2", stk:"STK041192", vin:"1HGCM82633A004352", year:"2003", make:"Honda",      model:"Accord",         seller:"Diana Reyes",    phone:"(903) 556-2211", buyDate:"2026-02-18", status:"RECEIVED",      notes:"",                                                       createdAt:"2026-02-18", updatedAt:"2026-02-18" },
+  { id:"s3", stk:"STK041197", vin:"2T1BURHE0JC036352", year:"2018", make:"Toyota",     model:"Corolla",        seller:"Billy Tran",     phone:"(903) 771-0045", buyDate:"2026-02-22", status:"PENDING",       notes:"Seller mailing title — out of state. ETA 1 week.",       createdAt:"2026-02-22", updatedAt:"2026-02-22" },
+  { id:"s4", stk:"STK041201", vin:"1C4RJFBG4FC198201", year:"2015", make:"Jeep",       model:"Grand Cherokee", seller:"Tasha Monroe",   phone:"(903) 449-9900", buyDate:"2026-02-26", status:"EXCEPTION",     notes:"Lien on title from 1st National. Seller claims paid off but no release letter. DO NOT CRUSH.",  createdAt:"2026-02-26", updatedAt:"2026-02-28" },
+  { id:"s5", stk:"STK041205", vin:"KNDJN2A24G7318445", year:"2016", make:"Kia",        model:"Soul",           seller:"Robert Garza",   phone:"(903) 388-1122", buyDate:"2026-03-01", status:"SENT_TO_STATE",  notes:"Mailed packet 3/3. Cert mail tracking: 9400111202555835.",createdAt:"2026-03-01", updatedAt:"2026-03-03" },
+  { id:"s6", stk:"STK041209", vin:"1G1ZD5ST4JF123456", year:"2018", make:"Chevrolet",  model:"Malibu",         seller:"Pam Hutchins",   phone:"(430) 200-7733", buyDate:"2026-03-04", status:"PENDING",       notes:"",                                                       createdAt:"2026-03-04", updatedAt:"2026-03-04" },
+];
+
+const EMPTY_FORM = { stk:"", vin:"", year:"", make:"", model:"", seller:"", phone:"", buyDate:"", status:"PENDING", notes:"" };
+const fmt = d => d ? new Date(d+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}) : "—";
+const todayStr = () => new Date().toISOString().split("T")[0];
+
+export default function TitleTracker() {
+  const [records, setRecords]   = useState([]);
+  const [loading, setLoading]   = useState(true);
+  const [search, setSearch]     = useState("");
+  const [filterStatus, setFilter] = useState("ALL");
+  const [modal, setModal]       = useState(null);
+  const [form, setForm]         = useState(EMPTY_FORM);
+  const [editId, setEditId]     = useState(null);
+  const [saveMsg, setSaveMsg]   = useState("");
+  const [delConfirm, setDelConfirm] = useState(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await window.storage.get("title_records_v2");
+        if (r?.value) { setRecords(JSON.parse(r.value)); }
+        else { setRecords(SEED); await window.storage.set("title_records_v2", JSON.stringify(SEED)); }
+      } catch(_) { setRecords(SEED); }
+      setLoading(false);
+    })();
+  }, []);
+
+  const persist = async recs => {
+    setRecords(recs);
+    try { await window.storage.set("title_records_v2", JSON.stringify(recs)); } catch(_) {}
+  };
+
+  const q = search.toLowerCase().trim();
+  const filtered = records.filter(r => {
+    if (filterStatus !== "ALL" && r.status !== filterStatus) return false;
+    if (!q) return true;
+    return [r.stk,r.vin,r.year,r.make,r.model,r.seller,r.phone,r.notes,r.status].some(v=>(v||"").toLowerCase().includes(q));
+  });
+
+  const handleSave = async () => {
+    if (!form.stk.trim()) { alert("Stock number required."); return; }
+    if (!form.seller.trim()) { alert("Seller name required."); return; }
+    let updated;
+    if (modal==="edit"&&editId) {
+      updated = records.map(r => r.id===editId ? {...r,...form,updatedAt:todayStr()} : r);
+    } else {
+      updated = [{...form,id:Date.now().toString(),createdAt:todayStr(),updatedAt:todayStr()},...records];
+    }
+    await persist(updated);
+    setModal(null); setForm(EMPTY_FORM); setEditId(null);
+    setSaveMsg(modal==="edit"?"Record updated.":"Record saved.");
+    setTimeout(()=>setSaveMsg(""),2500);
+  };
+
+  const handleDelete = async id => {
+    await persist(records.filter(r=>r.id!==id));
+    setDelConfirm(null); setModal(null);
+    setSaveMsg("Record deleted."); setTimeout(()=>setSaveMsg(""),2500);
+  };
+
+  const openEdit = rec => { setForm({stk:rec.stk,vin:rec.vin,year:rec.year,make:rec.make,model:rec.model,seller:rec.seller,phone:rec.phone,buyDate:rec.buyDate,status:rec.status,notes:rec.notes}); setEditId(rec.id); setModal("edit"); };
+  const openView = rec => { setEditId(rec.id); setModal("view"); };
+  const viewRec  = records.find(r=>r.id===editId);
+
+  const counts = Object.fromEntries(Object.keys(STATUS).map(k=>[k,records.filter(r=>r.status===k).length]));
+  const exceptions = counts.EXCEPTION||0;
+
+  const css = `
+    @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Share+Tech+Mono&family=DM+Sans:wght@400;500;600&display=swap');
+    *{box-sizing:border-box;margin:0;padding:0;}
+    :root{
+      --bg:#0c0c0c;--surface:#131313;--surface2:#1a1a1a;
+      --border:#252525;--border2:#2e2e2e;
+      --text:#e0e0e0;--muted:#555;--muted2:#333;
+      --green:#39FF14;--yellow:#FFD60A;--red:#FF453A;--orange:#FF6B35;--blue:#64b5f6;--purple:#a78bfa;
+      --glow:rgba(57,255,20,.15);
+      --fd:'Bebas Neue',sans-serif; --fm:'Share Tech Mono',monospace; --fb:'DM Sans',sans-serif;
+    }
+    body{background:var(--bg);color:var(--text);font-family:var(--fb);min-height:100vh;}
+    body::after{content:'';position:fixed;inset:0;background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,.05) 3px,rgba(0,0,0,.05) 4px);pointer-events:none;z-index:9999;}
+    .hdr{background:var(--surface);border-bottom:1px solid var(--border);padding:13px 22px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:200;}
+    .logo{font-family:var(--fd);font-size:21px;color:var(--green);text-shadow:0 0 24px var(--glow);letter-spacing:3px;line-height:1;}
+    .logo span{display:block;font-size:9px;font-family:var(--fm);color:var(--muted);letter-spacing:3px;text-shadow:none;margin-top:3px;}
+    .hdr-r{margin-left:auto;display:flex;align-items:center;gap:10px;}
+    .rec-count{font-family:var(--fm);font-size:10px;color:#3a3a3a;}
+    .btn-add{background:var(--green);color:#000;border:none;border-radius:6px;padding:8px 16px;font-family:var(--fd);font-size:15px;letter-spacing:2px;cursor:pointer;transition:all .15s;white-space:nowrap;}
+    .btn-add:hover{background:#52ff30;box-shadow:0 0 20px var(--glow);}
+    .exc-bar{background:rgba(255,107,53,.07);border-bottom:1px solid rgba(255,107,53,.25);padding:7px 22px;font-family:var(--fm);font-size:10px;color:var(--orange);letter-spacing:1px;cursor:pointer;}
+    .exc-bar:hover{background:rgba(255,107,53,.12);}
+    .stats{display:flex;background:var(--surface);border-bottom:1px solid var(--border);overflow-x:auto;}
+    .stat{flex:1;min-width:90px;padding:12px 18px;border-right:1px solid var(--border);cursor:pointer;transition:background .1s;position:relative;}
+    .stat:last-child{border-right:none;}
+    .stat:hover,.stat.on{background:var(--surface2);}
+    .stat.on::after{content:'';position:absolute;bottom:0;left:0;right:0;height:2px;}
+    .s-num{font-family:var(--fd);font-size:26px;line-height:1;letter-spacing:1px;}
+    .s-lbl{font-family:var(--fm);font-size:8px;letter-spacing:2px;color:var(--muted);margin-top:3px;text-transform:uppercase;}
+    .sbar{padding:13px 22px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:center;}
+    .sinput{flex:1;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text);font-family:var(--fm);font-size:12px;padding:9px 13px;outline:none;transition:border-color .15s;}
+    .sinput:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(57,255,20,.07);}
+    .sinput::placeholder{color:var(--muted);}
+    .scount{font-family:var(--fm);font-size:10px;color:var(--muted);white-space:nowrap;}
+    .twrap{overflow-x:auto;}
+    table{width:100%;border-collapse:collapse;}
+    thead tr{background:var(--surface2);border-bottom:1px solid var(--border2);}
+    th{padding:9px 15px;font-family:var(--fm);font-size:8px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);text-align:left;font-weight:400;white-space:nowrap;}
+    tbody tr{border-bottom:1px solid #161616;cursor:pointer;transition:background .08s;}
+    tbody tr:hover{background:rgba(255,255,255,.025);}
+    td{padding:12px 15px;font-size:13px;vertical-align:middle;white-space:nowrap;}
+    .td-stk{font-family:var(--fm);font-size:12px;color:var(--green);}
+    .td-vin{font-family:var(--fm);font-size:10px;color:#3d3d3d;letter-spacing:.5px;}
+    .td-veh{font-weight:600;}
+    .td-sel{color:#aaa;}
+    .td-dt{font-family:var(--fm);font-size:11px;color:var(--muted);}
+    .td-note{max-width:160px;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:12px;}
+    .empty{text-align:center;padding:60px 24px;color:var(--muted);font-family:var(--fm);font-size:11px;letter-spacing:1px;}
+    .empty-big{font-family:var(--fd);font-size:32px;color:var(--muted2);letter-spacing:3px;margin-bottom:8px;}
+    .badge{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:4px;font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:1.5px;border:1px solid;white-space:nowrap;}
+    .overlay{position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:400;display:flex;align-items:flex-start;justify-content:center;padding:36px 16px;overflow-y:auto;backdrop-filter:blur(3px);}
+    .modal{background:var(--surface);border:1px solid var(--border2);border-radius:12px;width:100%;max-width:580px;animation:up .18s ease;}
+    @keyframes up{from{transform:translateY(18px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+    .mhdr{padding:18px 22px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;}
+    .mtitle{font-family:var(--fd);font-size:19px;letter-spacing:2px;}
+    .mclose{background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;padding:3px 7px;border-radius:4px;}
+    .mclose:hover{color:var(--text);}
+    .mbody{padding:20px 22px;}
+    .mfoot{padding:14px 22px;border-top:1px solid var(--border);display:flex;gap:9px;justify-content:flex-end;}
+    .fgrid{display:grid;grid-template-columns:1fr 1fr;gap:13px;}
+    .fgrid .s2{grid-column:span 2;}
+    @media(max-width:460px){.fgrid{grid-template-columns:1fr;}.fgrid .s2{grid-column:span 1;}}
+    .fld label{display:block;font-family:var(--fm);font-size:8px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin-bottom:6px;}
+    .fld input,.fld select,.fld textarea{width:100%;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text);font-family:var(--fb);font-size:13px;padding:9px 11px;outline:none;transition:border-color .15s;-webkit-appearance:none;}
+    .fld input:focus,.fld select:focus,.fld textarea:focus{border-color:var(--green);box-shadow:0 0 0 2px rgba(57,255,20,.08);}
+    .fld textarea{resize:vertical;min-height:68px;font-family:var(--fm);font-size:11px;}
+    .fld select option{background:#1a1a1a;}
+    .star{color:var(--orange);}
+    .btn{border:none;border-radius:6px;padding:9px 18px;font-family:var(--fd);font-size:15px;letter-spacing:2px;cursor:pointer;transition:all .12s;}
+    .bp{background:var(--green);color:#000;} .bp:hover{background:#52ff30;}
+    .bg{background:var(--surface2);color:var(--muted);border:1px solid var(--border2);} .bg:hover{color:var(--text);}
+    .bd{background:rgba(255,69,58,.07);color:var(--red);border:1px solid rgba(255,69,58,.22);} .bd:hover{background:rgba(255,69,58,.14);}
+    .be{background:rgba(100,181,246,.07);color:var(--blue);border:1px solid rgba(100,181,246,.22);} .be:hover{background:rgba(100,181,246,.14);}
+    .vgrid{display:grid;grid-template-columns:1fr 1fr;}
+    @media(max-width:440px){.vgrid{grid-template-columns:1fr;}}
+    .vgrid .s2{grid-column:span 2;}
+    .vf{display:flex;flex-direction:column;gap:3px;padding:11px 0;border-bottom:1px solid #181818;}
+    .vf:last-child{border-bottom:none;}
+    .vfl{font-family:var(--fm);font-size:8px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);}
+    .vfv{font-size:14px;font-weight:500;}
+    .vfv.m{font-family:var(--fm);font-size:12px;}
+    .toast{position:fixed;bottom:22px;right:22px;background:var(--surface2);border:1px solid var(--green);border-radius:7px;padding:11px 17px;font-family:var(--fm);font-size:11px;color:var(--green);z-index:500;animation:up .2s ease;box-shadow:0 0 20px rgba(57,255,20,.12);}
+    .spin{display:flex;align-items:center;justify-content:center;height:60vh;font-family:var(--fm);color:var(--muted);font-size:11px;letter-spacing:2px;}
+  `;
+
+  if (loading) return <><style>{css}</style><div className="spin">LOADING RECORDS...</div></>;
+
+  return (
+    <>
+      <style>{css}</style>
+
+      <div className="hdr">
+        <div className="logo">LOCOS GRINGOS<span>TITLE FILE TRACKER</span></div>
+        <div className="hdr-r">
+          <div className="rec-count">{records.length} RECORDS</div>
+          <button className="btn-add" onClick={()=>{setForm(EMPTY_FORM);setEditId(null);setModal("add");}}>+ ADD TITLE</button>
+        </div>
+      </div>
+
+      {exceptions > 0 && (
+        <div className="exc-bar" onClick={()=>setFilter("EXCEPTION")}>
+          ⚠️ &nbsp;{exceptions} TITLE EXCEPTION{exceptions>1?"S":""} REQUIRE ATTENTION — TAP TO FILTER
+        </div>
+      )}
+
+      <div className="stats">
+        {[["ALL","ALL",records.length,"var(--text)"],...Object.entries(STATUS).map(([k,s])=>[k,k,counts[k]||0,s.color])].map(([k,fk,count,color])=>(
+          <div key={k} className={`stat${filterStatus===fk?" on":""}`} onClick={()=>setFilter(fk)}
+            style={filterStatus===fk?{borderBottom:`2px solid ${color}`}:{}}>
+            <div className="s-num" style={{color}}>{count}</div>
+            <div className="s-lbl" style={filterStatus===fk?{color}:{}}>{k==="ALL"?"All Records":STATUS[k]?.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="sbar">
+        <input className="sinput" placeholder="Search STK#, VIN, seller, make, model, status, notes..." value={search} onChange={e=>setSearch(e.target.value)} />
+        {search && <button onClick={()=>setSearch("")} style={{background:"none",border:"none",color:"#444",cursor:"pointer",fontSize:17}}>✕</button>}
+        <div className="scount">{filtered.length} RESULT{filtered.length!==1?"S":""}</div>
+      </div>
+
+      <div className="twrap">
+        {filtered.length===0 ? (
+          <div className="empty">
+            <div className="empty-big">{search||filterStatus!=="ALL"?"NO MATCH":"NO RECORDS"}</div>
+            {search?`Nothing for "${search}"`:filterStatus!=="ALL"?`No ${STATUS[filterStatus]?.label} records.`:"Add your first title record to get started."}
+          </div>
+        ) : (
+          <table>
+            <thead><tr><th>STK #</th><th>Status</th><th>Vehicle</th><th>VIN</th><th>Seller</th><th>Phone</th><th>Buy Date</th><th>Notes</th></tr></thead>
+            <tbody>
+              {filtered.map(r=>{
+                const s=STATUS[r.status]||STATUS.PENDING;
+                return (
+                  <tr key={r.id} onClick={()=>openView(r)}>
+                    <td className="td-stk">{r.stk||"—"}</td>
+                    <td><span className="badge" style={{color:s.color,background:s.bg,borderColor:s.border}}>{s.icon} {s.label}</span></td>
+                    <td className="td-veh">{[r.year,r.make,r.model].filter(Boolean).join(" ")||"—"}</td>
+                    <td className="td-vin">{r.vin?r.vin.toUpperCase():"—"}</td>
+                    <td className="td-sel">{r.seller||"—"}</td>
+                    <td className="td-dt">{r.phone||"—"}</td>
+                    <td className="td-dt">{fmt(r.buyDate)}</td>
+                    <td className="td-note">{r.notes||""}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* ADD / EDIT */}
+      {(modal==="add"||modal==="edit") && (
+        <div className="overlay" onClick={e=>{if(e.target.classList.contains("overlay")){setModal(null);setForm(EMPTY_FORM);}}}>
+          <div className="modal">
+            <div className="mhdr">
+              <div className="mtitle">{modal==="add"?"ADD TITLE RECORD":"EDIT RECORD"}</div>
+              <button className="mclose" onClick={()=>{setModal(null);setForm(EMPTY_FORM);}}>✕</button>
+            </div>
+            <div className="mbody">
+              <div className="fgrid">
+                <div className="fld"><label>Stock # <span className="star">*</span></label><input placeholder="STK041210" value={form.stk} onChange={e=>setForm({...form,stk:e.target.value})} /></div>
+                <div className="fld"><label>VIN</label><input placeholder="17-digit VIN" maxLength={17} value={form.vin} onChange={e=>setForm({...form,vin:e.target.value.toUpperCase()})} style={{fontFamily:"'Share Tech Mono',monospace",letterSpacing:"1px",fontSize:11}} /></div>
+                <div className="fld"><label>Year</label><input placeholder="2015" maxLength={4} value={form.year} onChange={e=>setForm({...form,year:e.target.value})} /></div>
+                <div className="fld"><label>Make</label><input placeholder="Ford" value={form.make} onChange={e=>setForm({...form,make:e.target.value})} /></div>
+                <div className="fld"><label>Model</label><input placeholder="F-150" value={form.model} onChange={e=>setForm({...form,model:e.target.value})} /></div>
+                <div className="fld"><label>Buy Date</label><input type="date" value={form.buyDate} onChange={e=>setForm({...form,buyDate:e.target.value})} /></div>
+                <div className="fld"><label>Seller Name <span className="star">*</span></label><input placeholder="Full name" value={form.seller} onChange={e=>setForm({...form,seller:e.target.value})} /></div>
+                <div className="fld"><label>Seller Phone</label><input placeholder="(903) 555-0000" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} /></div>
+                <div className="fld s2"><label>Title Status</label>
+                  <select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}>
+                    {Object.entries(STATUS).map(([k,s])=><option key={k} value={k}>{s.icon} {s.label}</option>)}
+                  </select>
+                </div>
+                <div className="fld s2"><label>Notes / Exceptions</label><textarea placeholder="No title, bill of sale only. Seller ID verified. Waiting on lien release..." value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} /></div>
+              </div>
+            </div>
+            <div className="mfoot">
+              {modal==="edit"&&<button className="btn bd" style={{marginRight:"auto"}} onClick={()=>setDelConfirm(editId)}>DELETE</button>}
+              <button className="btn bg" onClick={()=>{setModal(null);setForm(EMPTY_FORM);}}>CANCEL</button>
+              <button className="btn bp" onClick={handleSave}>{modal==="add"?"SAVE RECORD":"SAVE CHANGES"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW */}
+      {modal==="view"&&viewRec&&(()=>{
+        const s=STATUS[viewRec.status]||STATUS.PENDING;
+        return (
+          <div className="overlay" onClick={e=>{if(e.target.classList.contains("overlay"))setModal(null);}}>
+            <div className="modal" style={{maxWidth:540}}>
+              <div className="mhdr">
+                <div style={{display:"flex",flexDirection:"column",gap:5}}>
+                  <div className="mtitle" style={{color:"var(--green)"}}>{viewRec.stk||"NO STK#"}</div>
+                  <span className="badge" style={{color:s.color,background:s.bg,borderColor:s.border,alignSelf:"flex-start"}}>{s.icon} {s.label}</span>
+                </div>
+                <button className="mclose" onClick={()=>setModal(null)}>✕</button>
+              </div>
+              <div className="mbody" style={{padding:"14px 22px"}}>
+                <div className="vgrid">
+                  <div className="vf"><div className="vfl">Stock #</div><div className="vfv m" style={{color:"var(--green)"}}>{viewRec.stk||"—"}</div></div>
+                  <div className="vf"><div className="vfl">Buy Date</div><div className="vfv m">{fmt(viewRec.buyDate)}</div></div>
+                  <div className="vf s2"><div className="vfl">VIN</div><div className="vfv m" style={{letterSpacing:"2px",fontSize:14}}>{viewRec.vin||"—"}</div></div>
+                  <div className="vf"><div className="vfl">Year</div><div className="vfv">{viewRec.year||"—"}</div></div>
+                  <div className="vf"><div className="vfl">Make</div><div className="vfv">{viewRec.make||"—"}</div></div>
+                  <div className="vf s2"><div className="vfl">Model</div><div className="vfv">{viewRec.model||"—"}</div></div>
+                  <div className="vf"><div className="vfl">Seller</div><div className="vfv">{viewRec.seller||"—"}</div></div>
+                  <div className="vf"><div className="vfl">Phone</div><div className="vfv m">{viewRec.phone||"—"}</div></div>
+                  {viewRec.notes&&<div className="vf s2"><div className="vfl">Notes / Exceptions</div><div className="vfv" style={{color:"#bbb",fontSize:13,lineHeight:1.55,whiteSpace:"pre-wrap"}}>{viewRec.notes}</div></div>}
+                  <div className="vf"><div className="vfl">Added</div><div className="vfv m" style={{fontSize:10,color:"var(--muted)"}}>{fmt(viewRec.createdAt)}</div></div>
+                  <div className="vf"><div className="vfl">Updated</div><div className="vfv m" style={{fontSize:10,color:"var(--muted)"}}>{fmt(viewRec.updatedAt)}</div></div>
+                </div>
+              </div>
+              <div className="mfoot">
+                <button className="btn bd" style={{marginRight:"auto"}} onClick={()=>setDelConfirm(viewRec.id)}>DELETE</button>
+                <button className="btn bg" onClick={()=>setModal(null)}>CLOSE</button>
+                <button className="btn be" onClick={()=>openEdit(viewRec)}>EDIT</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* DELETE CONFIRM */}
+      {delConfirm&&(
+        <div className="overlay" style={{zIndex:500}} onClick={e=>{if(e.target.classList.contains("overlay"))setDelConfirm(null);}}>
+          <div className="modal" style={{maxWidth:380,marginTop:110}}>
+            <div className="mhdr"><div className="mtitle" style={{color:"var(--red)"}}>DELETE RECORD?</div></div>
+            <div className="mbody"><p style={{fontFamily:"'Share Tech Mono',monospace",fontSize:11,color:"#888",lineHeight:1.7}}>This permanently removes the title record and cannot be undone.</p></div>
+            <div className="mfoot">
+              <button className="btn bg" onClick={()=>setDelConfirm(null)}>CANCEL</button>
+              <button className="btn bd" onClick={()=>handleDelete(delConfirm)}>YES, DELETE</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {saveMsg&&<div className="toast">✓ {saveMsg}</div>}
+    </>
+  );
+}
